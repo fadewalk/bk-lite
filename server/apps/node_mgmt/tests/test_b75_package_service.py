@@ -2,10 +2,14 @@
 
 仅 mock S3/JetStream 异步边界。断言真实返回值与 DB 查询逻辑。
 """
+import hashlib
+
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from types import SimpleNamespace
+
+from django.core.files.base import ContentFile
 
 from nats.js.errors import ObjectNotFoundError
 
@@ -307,3 +311,31 @@ def test_upload_file_builds_path_and_calls_s3():
     assert "linux/arm64/telegraf/1.0.0/t.tar.gz" in captured
     assert any(".staging-" in path for path in captured)
     assert package.status == PackageVersion.STATUS_READY
+
+
+@pytest.mark.django_db
+def test_upload_file_computes_sha256():
+    captured = []
+
+    async def fake_upload(file, path):
+        captured.append(path)
+
+    async def fake_delete(path):
+        return None
+
+    payload = b"real-bundle-bytes"
+    data = {
+        "os": "linux",
+        "cpu_architecture": "x86_64",
+        "type": "controller",
+        "object": "Controller",
+        "version": "5.0.0",
+        "name": "fusion-collectors.tar.gz",
+    }
+    with (
+        patch("apps.node_mgmt.services.package.upload_file_to_s3", fake_upload),
+        patch("apps.node_mgmt.services.package.delete_s3_file", fake_delete),
+    ):
+        package = PackageService.upload_file(ContentFile(payload, name="fusion-collectors-5.0.0.tar.gz"), data)
+    assert package.sha256 == hashlib.sha256(payload).hexdigest()
+    assert len(captured) == 2

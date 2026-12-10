@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import tempfile
@@ -328,11 +329,13 @@ class PackageService:
                     "status": locked.status,
                     "description": locked.description,
                     "updated_by": locked.updated_by,
+                    "sha256": locked.sha256,
                 }
                 locked.status = PackageVersion.STATUS_PENDING
                 locked.description = data.get("description", locked.description)
                 locked.updated_by = data.get("updated_by", locked.updated_by)
-                locked.save(update_fields=["status", "description", "updated_by", "updated_at"])
+                locked.sha256 = data.get("sha256", locked.sha256)
+                locked.save(update_fields=["status", "description", "updated_by", "sha256", "updated_at"])
                 return locked, False, previous
 
             existing = (
@@ -364,7 +367,22 @@ class PackageService:
             return package, True, None
 
     @staticmethod
+    def _sha256_file(file: ContentFile) -> str:
+        digest = hashlib.sha256()
+        for chunk in file.chunks():
+            digest.update(chunk)
+        if hasattr(file, "seek"):
+            file.seek(0)
+        return digest.hexdigest()
+
+    @staticmethod
     def upload_file(file: ContentFile, data, existing_package=None):
+        # The node-side bundle endpoint requires a content hash. Older upload
+        # paths did not collect it, so compute it here before S3 consumes the
+        # stream; callers that already know the hash can pass it through.
+        if not data.get("sha256"):
+            data = dict(data)
+            data["sha256"] = PackageService._sha256_file(file)
         staging_id = str(uuid.uuid4())
         staging_key = PackageService.build_staging_file_path(data, staging_id)
         final_key = PackageService.build_final_file_path(data)
