@@ -74,8 +74,13 @@ class Sidecar:
         "log_file_list": list,
         "install_method": str,
         "node_type": str,
+        "capabilities": dict,
     }
     CLIENT_REPORTED_NODE_FIELDS = frozenset(CLIENT_REPORTED_NODE_FIELD_TYPES)
+    CAPABILITY_MAX_COLLECTORS = 32
+    CAPABILITY_MAX_NAME_LENGTH = 64
+    CAPABILITY_MAX_INSTALL_ROOT_LENGTH = 300
+    CAPABILITY_MAX_DRIVERS = 16
     BASE_CONFIG_HEADER = "# ---- BK-Lite collector base configuration (shared by all monitoring templates) ----\n"
     INSTANCE_CONFIG_HEADER = "# ---- BK-Lite instance collection configurations (per monitoring template) ----\n"
 
@@ -511,6 +516,7 @@ class Sidecar:
                 "cpu_architecture",
                 "node_type",
                 "cloud_region_id",
+                "capabilities",
             )
             .first()
             or {}
@@ -530,6 +536,9 @@ class Sidecar:
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "status": node_details.get("status", {}),
         }
+        reported_capabilities = Sidecar.normalize_capabilities(node_details.get("capabilities", {}))
+        if reported_capabilities and reported_capabilities != existing_node.get("capabilities"):
+            updates["capabilities"] = reported_capabilities
         if ip_changed:
             updates["ip"] = resolved_ip
         existing_arch = normalize_cpu_architecture(existing_node.get("cpu_architecture", ""))
@@ -565,7 +574,70 @@ class Sidecar:
                 ",".join(server_fields),
                 unknown_field_count,
             )
-        return {key: value for key, value in node_details.items() if key in Sidecar.CLIENT_REPORTED_NODE_FIELDS}
+        filtered = {key: value for key, value in node_details.items() if key in Sidecar.CLIENT_REPORTED_NODE_FIELDS}
+        if "capabilities" in filtered:
+            filtered["capabilities"] = Sidecar.normalize_capabilities(filtered["capabilities"])
+        return filtered
+
+    @classmethod
+    def normalize_capabilities(cls, raw):
+        """把节点上报的能力收敛成白名单字段，避免客户端写入任意 JSON。
+
+        结构：{"collectors": ["Telegraf", ...], "drivers": {"npcap": true}, "install_root": "C:\\fusion-collectors"}
+        collectors 表示节点安装目录下实际存在的采集器二进制，服务端据此判断能不能下发。
+        """
+        if not isinstance(raw, dict):
+            return {}
+        normalized = {}
+
+        collectors = raw.get("collectors")
+        if isinstance(collectors, list):
+            names = []
+            for item in collectors[: cls.CAPABILITY_MAX_COLLECTORS]:
+                name = str(item or "").strip()[: cls.CAPABILITY_MAX_NAME_LENGTH]
+                if name and name not in names:
+                    names.append(name)
+            normalized["collectors"] = names
+
+        drivers = raw.get("drivers")
+        if isinstance(drivers, dict):
+            normalized["drivers"] = {
+                str(key)[: cls.CAPABILITY_MAX_NAME_LENGTH]: bool(value) for key, value in list(drivers.items())[: cls.CAPABILITY_MAX_DRIVERS]
+            }
+
+        install_root = raw.get("install_root")
+        if isinstance(install_root, str) and install_root.strip():
+            normalized["install_root"] = install_root.strip()[: cls.CAPABILITY_MAX_INSTALL_ROOT_LENGTH]
+
+        reported_at = raw.get("reported_at")
+        if isinstance(reported_at, str) and reported_at.strip():
+            normalized["reported_at"] = reported_at.strip()[: cls.CAPABILITY_MAX_NAME_LENGTH]
+
+        return normalized
+
+    @staticmethod
+    def _normalize_binary_path(path: str) -> str:
+        return str(path or "").replace("\\", "/").strip().rstrip("/").lower()
+
+    @classmethod
+    def _collector_available_on_node(cls, collector, capabilities):
+        """节点上报了采集器清单时，只下发能确认二进制存在的采集器。
+
+        三种情况保持下发：没有能力上报（旧节点）、采集器路径不在节点安装目录内
+        （如 /usr/sbin/snmptrapd 这类系统包管理器安装）、上报里确实包含该采集器。
+        """
+        capabilities = capabilities if isinstance(capabilities, dict) else {}
+        reported = capabilities.get("collectors")
+        if not isinstance(reported, list) or not reported:
+            return True
+
+        install_root = cls._normalize_binary_path(capabilities.get("install_root", ""))
+        executable = cls._normalize_binary_path(collector.executable_path)
+        if install_root and executable and not executable.startswith(install_root + "/"):
+            return True
+
+        reported_names = {str(name).strip().lower() for name in reported}
+        return str(collector.name or "").strip().lower() in reported_names
 
     @staticmethod
     def _default_collector_priority(collector_cpu_architecture: str, node_cpu_architecture: str) -> int:
@@ -600,17 +672,31 @@ class Sidecar:
         return ["", NodeConstants.X86_64_ARCH]
 
     @classmethod
-    def _get_default_collectors_for_node(cls, node):
+    def _get_default_collectors_for_node(cls, node, capabilities=None):
+        """首次纳管时默认下发的采集器。
+
+        过滤顺序：默认下发开关 -> 节点实际装了什么（能力上报）-> 操作系统/架构优先级。
+        抓包类（Packetbeat）通过 default_assign=False 保持可选，需要显式启用。
+        """
         node_arch = normalize_cpu_architecture(getattr(node, "cpu_architecture", ""))
         allowed_architectures = cls.allowed_collector_architectures(node_arch)
+        reported_capabilities = capabilities if capabilities is not None else getattr(node, "capabilities", {})
         collector_objs = Collector.objects.filter(
             controller_default_run=True,
+            default_assign=True,
             node_operating_system=node.operating_system,
             cpu_architecture__in=allowed_architectures,
         ).order_by("name", "cpu_architecture", "id")
 
         selected_collectors = {}
         for collector_obj in collector_objs:
+            if not cls._collector_available_on_node(collector_obj, reported_capabilities):
+                logger.info(
+                    "Skip default collector %s for node %s: binary not reported by agent",
+                    collector_obj.name,
+                    getattr(node, "id", ""),
+                )
+                continue
             priority = cls._default_collector_priority(collector_obj.cpu_architecture, node_arch)
             current = selected_collectors.get(collector_obj.name)
             if current is None or priority > current[0]:
@@ -803,12 +889,12 @@ class Sidecar:
             node, node_id, created = Sidecar._create_sidecar_node(node_id, request_data)
             if created:
                 Sidecar.asso_groups(node_id, tags_data.get(ControllerConstants.GROUP_TAG, []))
-                Sidecar.create_default_config(node, node_types)
+                Sidecar.create_default_config(node, node_types, capabilities=node_details.get("capabilities"))
                 Sidecar._consume_deferred_module_push(node)
 
         if not created:
             if first_sidecar_contact:
-                Sidecar.create_default_config(node, node_types)
+                Sidecar.create_default_config(node, node_types, capabilities=node_details.get("capabilities"))
                 Sidecar._consume_deferred_module_push(node)
             Sidecar._refresh_existing_sidecar_node(node, node_id, request_data)
 
@@ -1177,8 +1263,8 @@ class Sidecar:
         return template.safe_substitute(_variables)
 
     @staticmethod
-    def create_default_config(node, node_types):
-        collector_objs = Sidecar._get_default_collectors_for_node(node).values()
+    def create_default_config(node, node_types, capabilities=None):
+        collector_objs = Sidecar._get_default_collectors_for_node(node, capabilities=capabilities).values()
         variables = Sidecar.get_cloud_region_envconfig(node)
         default_sidecar_mode = variables.get("SIDECAR_INPUT_MODE", "nats")
 

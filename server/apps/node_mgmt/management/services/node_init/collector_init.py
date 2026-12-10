@@ -16,6 +16,8 @@ def _new_builtin_backfill_ids(create_collectors):
     for item in create_collectors:
         if item.get("is_pre") is False or not item.get("controller_default_run"):
             continue
+        if item.get("default_assign") is False:
+            continue
         default_config = item.get("default_config")
         if not isinstance(default_config, dict):
             continue
@@ -103,6 +105,7 @@ def import_collector(collectors):
             "default_template",
             "introduction",
             "controller_default_run",
+            "default_assign",
             "default_config",
             "tags",
             "package_name",

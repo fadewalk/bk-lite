@@ -40,6 +40,7 @@ class Node(TimeInfo, MaintainerInfo):
     status = JSONField(default=dict, verbose_name="状态")
     tags = JSONField(default=list, verbose_name="标签")
     log_file_list = JSONField(default=list, verbose_name="日志文件列表")
+    capabilities = JSONField(default=dict, blank=True, verbose_name="节点能力上报")
     cloud_region = models.ForeignKey(CloudRegion, default=1, on_delete=models.CASCADE, verbose_name="云区域")
     install_method = models.CharField(max_length=50, default=ControllerConstants.AUTO, verbose_name="安装方式")
     node_type = models.CharField(
@@ -84,6 +85,7 @@ class Collector(TimeInfo, MaintainerInfo):
     introduction = models.TextField(blank=True, verbose_name="采集器介绍")
     icon = models.CharField(max_length=100, default="", verbose_name="图标key")
     controller_default_run = models.BooleanField(default=False, verbose_name="控制器默认运行")
+    default_assign = models.BooleanField(default=True, verbose_name="首次纳管默认下发")
     default_config = JSONField(default=dict, verbose_name="默认初始化的配置")
     tags = JSONField(default=list, verbose_name="标签")
     package_name = models.CharField(max_length=100, blank=True, default="", verbose_name="包名称")

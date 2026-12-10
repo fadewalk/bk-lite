@@ -54,6 +54,7 @@ def winning_node_architectures(collector):
     peers = list(
         Collector.objects.filter(
             controller_default_run=True,
+            default_assign=True,
             node_operating_system=collector.node_operating_system,
             name=collector.name,
         )
@@ -84,7 +85,7 @@ def _candidate_nodes(collector):
             id__in=NodeCollectorConfiguration.objects.filter(collector_config__collector_id=collector.id).values("node_id"),
         )
         .order_by("id")
-        .only("id", "cpu_architecture", "node_type", "tags", "cloud_region_id")
+        .only("id", "cpu_architecture", "node_type", "tags", "cloud_region_id", "capabilities")
     )
 
 
@@ -119,8 +120,10 @@ def _create_pre_config(collector, node, rendered):
 
 def execute_collector_default_backfill(collector_id, *, after_id=""):
     """为单个新内置采集器补齐缺失的预置配置。已有配置不改写。"""
+    from apps.node_mgmt.services.sidecar import Sidecar
+
     collector = Collector.objects.filter(id=collector_id).first()
-    if collector is None or not collector.is_pre or not collector.controller_default_run:
+    if collector is None or not collector.is_pre or not collector.controller_default_run or not collector.default_assign:
         return {"created": 0, "failed": 0, "hit_limit": False, "cursor_id": "", "last_error": None}
 
     created = 0
@@ -148,6 +151,8 @@ def execute_collector_default_backfill(collector_id, *, after_id=""):
             normalized_arch = normalize_cpu_architecture(node.cpu_architecture)
             container_node = is_container_node(node)
             if node.id in blocked_ids or config_name in taken_names or normalized_arch not in winning_architectures:
+                continue
+            if not Sidecar._collector_available_on_node(collector, node.capabilities):
                 continue
             if container_only and not container_node:
                 continue
