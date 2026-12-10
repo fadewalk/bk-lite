@@ -674,21 +674,24 @@ class Sidecar:
         return ["", NodeConstants.X86_64_ARCH]
 
     @classmethod
-    def _get_default_collectors_for_node(cls, node, capabilities=None):
+    def _get_default_collectors_for_node(cls, node, capabilities=None, include_opt_in=False):
         """首次纳管时默认下发的采集器。
 
         过滤顺序：默认下发开关 -> 节点实际装了什么（能力上报）-> 操作系统/架构优先级。
-        抓包类（Packetbeat）通过 default_assign=False 保持可选，需要显式启用。
+        抓包类（Packetbeat）通过 default_assign=False 保持可选，需要显式启用；
+        include_opt_in=True 时不看 default_assign，用于按节点手动启用可选采集器。
         """
         node_arch = normalize_cpu_architecture(getattr(node, "cpu_architecture", ""))
         allowed_architectures = cls.allowed_collector_architectures(node_arch)
         reported_capabilities = capabilities if capabilities is not None else getattr(node, "capabilities", {})
-        collector_objs = Collector.objects.filter(
-            controller_default_run=True,
-            default_assign=True,
-            node_operating_system=node.operating_system,
-            cpu_architecture__in=allowed_architectures,
-        ).order_by("name", "cpu_architecture", "id")
+        filters = {
+            "controller_default_run": True,
+            "node_operating_system": node.operating_system,
+            "cpu_architecture__in": allowed_architectures,
+        }
+        if not include_opt_in:
+            filters["default_assign"] = True
+        collector_objs = Collector.objects.filter(**filters).order_by("name", "cpu_architecture", "id")
 
         selected_collectors = {}
         for collector_obj in collector_objs:
@@ -1220,6 +1223,15 @@ class Sidecar:
         )
 
     @staticmethod
+    def default_packetbeat_device(operating_system: str) -> str:
+        """Windows 默认按默认路由选网卡。
+
+        写死索引 0 会落到 WAN Miniport，link type 是 Raw，Packetbeat 8.15 直接退出；
+        默认路由指向的是实际上外网的 Ethernet/Wi-Fi，换网卡、换插口也仍然成立。
+        """
+        return "default_route" if operating_system == "windows" else "any"
+
+    @staticmethod
     def get_variables(node_obj):
         """获取变量"""
         variables = Sidecar.get_cloud_region_envconfig(node_obj)
@@ -1231,7 +1243,7 @@ class Sidecar:
             "node__ip_filter": node_obj.ip.replace(".", "-").replace("*", "-").replace("*", ">"),
             "node__operating_system": node_obj.operating_system,
             "node__collector_configuration_directory": node_obj.collector_configuration_directory,
-            "PACKETBEAT_DEVICE": "0" if node_obj.operating_system == "windows" else "any",
+            "PACKETBEAT_DEVICE": Sidecar.default_packetbeat_device(node_obj.operating_system),
         }
         variables.update(node_dict)
         return variables
@@ -1265,8 +1277,15 @@ class Sidecar:
         return template.safe_substitute(_variables)
 
     @staticmethod
-    def create_default_config(node, node_types, capabilities=None):
-        collector_objs = Sidecar._get_default_collectors_for_node(node, capabilities=capabilities).values()
+    def create_default_config(node, node_types, capabilities=None, only=None, include_opt_in=False):
+        collector_objs = Sidecar._get_default_collectors_for_node(
+            node,
+            capabilities=capabilities,
+            include_opt_in=include_opt_in,
+        ).values()
+        if only:
+            wanted = {name.strip().lower() for name in only}
+            collector_objs = [obj for obj in collector_objs if obj.name.lower() in wanted]
         variables = Sidecar.get_cloud_region_envconfig(node)
         default_sidecar_mode = variables.get("SIDECAR_INPUT_MODE", "nats")
 
