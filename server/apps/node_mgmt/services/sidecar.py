@@ -627,8 +627,10 @@ class Sidecar:
         （如 /usr/sbin/snmptrapd 这类系统包管理器安装）、上报里确实包含该采集器。
         """
         capabilities = capabilities if isinstance(capabilities, dict) else {}
+        if "collectors" not in capabilities:
+            return True
         reported = capabilities.get("collectors")
-        if not isinstance(reported, list) or not reported:
+        if not isinstance(reported, list):
             return True
 
         install_root = cls._normalize_binary_path(capabilities.get("install_root", ""))

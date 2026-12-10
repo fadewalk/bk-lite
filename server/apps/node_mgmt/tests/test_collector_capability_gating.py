@@ -93,6 +93,19 @@ def test_capability_report_keeps_collectors_installed_outside_install_root():
     assert set(selected) == {"Telegraf", "Snmptrapd"}
 
 
+def test_empty_inventory_with_install_root_skips_all_managed_binaries():
+    region = _region()
+    node = _node(region)
+    _seed_windows_bundle()
+
+    selected = Sidecar._get_default_collectors_for_node(
+        node,
+        capabilities={"collectors": [], "install_root": "C:\\fusion-collectors"},
+    )
+
+    assert selected == {}
+
+
 def test_node_without_capability_report_keeps_legacy_defaults():
     region = _region()
     node = _node(region)
