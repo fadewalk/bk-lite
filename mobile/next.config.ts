@@ -1,3 +1,7 @@
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
 const isProduction = process.env.NODE_ENV === 'production';
 const buildTarget = process.env.BK_MOBILE_BUILD_TARGET;
 const configuredBasePath = process.env.NEXT_PUBLIC_BASE_PATH;
@@ -76,6 +80,9 @@ const devRewrites = !isProduction ? {
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // 仓库外还有 lockfile，显式指定 Turbopack 根目录，避免把整个家目录纳入监听
+  turbopack: { root: __dirname },
+
   output: isProduction ? 'export' : undefined,
   basePath: isProduction && basePath !== '' ? basePath : undefined,
 
