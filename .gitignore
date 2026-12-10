@@ -101,3 +101,8 @@ docs/superpowers/
 /outputs/
 *.orig
 *.bak
+/.local/
+/.playwright-mcp/
+/.video_agent
+# Archify 生成的架构图产物：本地归档，不入库
+/archify-bklite/
