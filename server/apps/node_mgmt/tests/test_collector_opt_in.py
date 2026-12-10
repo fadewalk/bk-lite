@@ -183,5 +183,7 @@ def test_list_for_node_reports_state_flags():
         enable_for_node(node.id, "Packetbeat")
         after = list_for_node(node.id)
 
-    assert before == [{"collector": "Packetbeat", "collector_id": collector.id, "default_assign": False, "installed": True, "enabled": False}]
+    assert before == [
+        {"collector": "Packetbeat", "collector_id": collector.id, "default_assign": False, "installed": True, "driver_ok": True, "enabled": False}
+    ]
     assert after[0]["enabled"] is True

@@ -691,6 +691,33 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
 
         return WebUtils.response_success(dict(task_id=task_id))
 
+    @action(detail=True, methods=["get", "post"], url_path="collector_opt_in")
+    @HasPermission("cloud_region_node-OperateCollector")
+    def collector_opt_in(self, request, pk=None):
+        from apps.node_mgmt.services.collector_opt_in import CollectorOptInError, disable_for_node, enable_for_node, list_for_node
+
+        nodes, error_response = authorize_node_ids(request, [pk])
+        if error_response:
+            return error_response
+        node = nodes[0]
+
+        if request.method == "GET":
+            return WebUtils.response_success({"node_id": node.id, "collectors": list_for_node(node.id)})
+
+        collector_name = str(request.data.get("collector") or "Packetbeat").strip()
+        enabled = request.data.get("enabled")
+        if not isinstance(enabled, bool):
+            return WebUtils.response_error(error_message="enabled 必须是布尔值")
+        try:
+            if enabled:
+                result = enable_for_node(node.id, collector_name)
+            else:
+                keep_config = bool(request.data.get("keep_config", False))
+                result = disable_for_node(node.id, collector_name, keep_config=keep_config)
+        except CollectorOptInError as exc:
+            return WebUtils.response_error(error_message=str(exc))
+        return WebUtils.response_success(result)
+
     @action(
         detail=False,
         methods=["post"],

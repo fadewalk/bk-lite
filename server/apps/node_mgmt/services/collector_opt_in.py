@@ -41,12 +41,19 @@ def _is_installed(node: Node, collector: Collector) -> bool:
 
 def _check_driver(node: Node, collector: Collector) -> None:
     """抓包类采集器还依赖内核驱动，节点明确上报缺失时不要放行。"""
+    if not _driver_ready(node, collector):
+        raise CollectorOptInError(f"节点 {node.id} 未检测到 Npcap 驱动，先安装 Npcap 再启用 {collector.name}")
+
+
+def _driver_ready(node: Node, collector: Collector) -> bool:
+    """只看节点明确上报的驱动状态；没有上报时按可用处理。"""
     if collector.name.lower() != "packetbeat" or node.operating_system != "windows":
-        return
+        return True
     capabilities = node.capabilities if isinstance(node.capabilities, dict) else {}
     drivers = capabilities.get("drivers")
-    if isinstance(drivers, dict) and not drivers.get("npcap"):
-        raise CollectorOptInError(f"节点 {node.id} 未检测到 Npcap 驱动，先安装 Npcap 再启用 {collector.name}")
+    if not isinstance(drivers, dict):
+        return True
+    return bool(drivers.get("npcap"))
 
 
 def enable_for_node(node_id: str, collector_name: str) -> dict:
@@ -151,6 +158,7 @@ def list_for_node(node_id: str) -> list:
                 "collector_id": collector.id,
                 "default_assign": collector.default_assign,
                 "installed": _is_installed(node, collector),
+                "driver_ok": _driver_ready(node, collector),
                 "enabled": name in bound_names,
             }
         )
