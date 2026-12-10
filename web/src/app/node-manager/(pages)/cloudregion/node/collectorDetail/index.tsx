@@ -49,6 +49,7 @@ import useCloudId from '@/app/node-manager/hooks/useCloudRegionId';
 import CustomTable from '@/components/custom-table';
 import ConfigModal from './configModal';
 import ProbeLogPanel from '@/app/node-manager/components/probe-error-log/ProbeLogPanel';
+import CollectorOptInPanel from '@/app/node-manager/components/collector-opt-in';
 import PermissionWrapper from '@/components/permission';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
@@ -793,6 +794,10 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
               </div>
             </div>
           )}
+          <CollectorOptInPanel
+            nodeId={form?.id}
+            onChanged={() => onSuccess()}
+          />
           <div className="flex">
             {listCollapsed ? (
               <div className="flex w-[9.25rem] shrink-0 flex-col gap-1 border-r border-gray-200 pr-2">

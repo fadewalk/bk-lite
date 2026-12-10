@@ -544,7 +544,14 @@
         "installerFailureManualRecoveryRequired": "The previous installation was preserved but requires manual recovery",
         "installerFailureClockSkew": "The node and Server clocks differ beyond the allowed threshold",
         "installerFailureUnknown": "The installation step failed with an unexpected error",
-        "notDeployedTip": "The current cloud region has not completed environment deployment. Please go to the \"Environment\" page to deploy before using related features."
+        "notDeployedTip": "The current cloud region has not completed environment deployment. Please go to the \"Environment\" page to deploy before using related features.",
+        "optionalCollectors": "Optional collectors",
+        "optionalCollectorsHint": "Capture collectors are not dispatched by default. Enable them per node after Npcap is installed.",
+        "optInEnabled": "Enabled",
+        "optInDisabled": "Disabled",
+        "optInNotInstalled": "Collector not installed",
+        "optInDriverMissing": "Npcap missing",
+        "optInDriverHint": "Install Npcap on the node first (official installer from npcap.com, default options), then refresh and enable."
       },
       "editform": {
         "Introduction": "Introduction",

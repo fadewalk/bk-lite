@@ -247,6 +247,24 @@ const useNodeApi = () => {
     return await post('/node_mgmt/api/node/batch_operate_collector/', data);
   };
 
+  // 可选采集器（如 Packetbeat）在该节点上的启用状态
+  const getCollectorOptIn = async (nodeId: string) => {
+    return await get(
+      `/node_mgmt/api/node/${encodeURIComponent(nodeId)}/collector_opt_in/`
+    );
+  };
+
+  // 按节点启用/停用可选采集器
+  const toggleCollectorOptIn = async (
+    nodeId: string,
+    data: { collector: string; enabled: boolean; keep_config?: boolean }
+  ) => {
+    return await post(
+      `/node_mgmt/api/node/${encodeURIComponent(nodeId)}/collector_opt_in/`,
+      data
+    );
+  };
+
   return {
     getNodeList,
     exportNodeList,
@@ -265,7 +283,9 @@ const useNodeApi = () => {
     batchOperationCollector,
     updateNode,
     batchUpdateNodeOrganizations,
-    getProbeLog
+    getProbeLog,
+    getCollectorOptIn,
+    toggleCollectorOptIn
   };
 };
 

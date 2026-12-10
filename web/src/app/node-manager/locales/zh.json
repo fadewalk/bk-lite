@@ -544,7 +544,14 @@
         "installerFailureManualRecoveryRequired": "已保留原安装，但需要人工恢复后才能继续",
         "installerFailureClockSkew": "节点与 Server 的时钟偏差超过允许阈值",
         "installerFailureUnknown": "安装步骤因意外错误失败",
-        "notDeployedTip": "当前云区域尚未完成环境部署，请前往「环境」页面进行部署后再继续使用相关功能。"
+        "notDeployedTip": "当前云区域尚未完成环境部署，请前往「环境」页面进行部署后再继续使用相关功能。",
+        "optionalCollectors": "可选采集器",
+        "optionalCollectorsHint": "抓包类采集器默认不下发，按节点单独启用；启用前需确认节点已装 Npcap。",
+        "optInEnabled": "已启用",
+        "optInDisabled": "未启用",
+        "optInNotInstalled": "未安装采集包",
+        "optInDriverMissing": "缺少 Npcap",
+        "optInDriverHint": "先在节点上安装 Npcap（npcap.com 官方安装器，默认选项），驱动就绪后刷新再启用。"
       },
       "editform": {
         "Introduction": "简介",
