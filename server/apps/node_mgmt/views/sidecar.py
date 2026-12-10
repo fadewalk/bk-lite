@@ -141,6 +141,7 @@ class OpenSidecarViewSet(OpenAPIViewSet):
         packages = PackageVersion.objects.filter(
             status=PackageVersion.STATUS_READY,
             type="controller",
+            object="Controller",
             os=node.operating_system,
         )
         if arch == NodeConstants.X86_64_ARCH:
