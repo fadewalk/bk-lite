@@ -1,6 +1,7 @@
 import shlex
 
 import requests
+from django.db.models import Q
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from rest_framework.decorators import action
 
@@ -11,7 +12,7 @@ from apps.core.utils.webhook_tls import get_webhook_tls_verify
 from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
 from apps.node_mgmt.constants.installer import InstallerConstants
 from apps.node_mgmt.constants.node import NodeConstants
-from apps.node_mgmt.models import PackageVersion, SidecarEnv
+from apps.node_mgmt.models import Node, PackageVersion, SidecarEnv
 from apps.node_mgmt.serializers.installer import InstallerArtifactQuerySerializer
 from apps.node_mgmt.services.bulk_install import BulkInstallService
 from apps.node_mgmt.services.install_token import InstallTokenService
@@ -21,6 +22,7 @@ from apps.node_mgmt.services.package import PackageService
 from apps.node_mgmt.services.sidecar import Sidecar
 from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
 from apps.node_mgmt.utils.token_auth import check_token_auth, generate_node_token
+from apps.node_mgmt.utils.version_utils import VersionUtils
 
 
 class OpenSidecarViewSet(OpenAPIViewSet):
@@ -118,6 +120,54 @@ class OpenSidecarViewSet(OpenAPIViewSet):
         node_id = request.query_params.get("node_id")
         check_token_auth(node_id, request)
         return Sidecar.get_collectors(request)
+
+    @action(detail=False, methods=["get"], url_path="node/sidecar/collector_bundle")
+    def collector_bundle(self, request):
+        """
+        获取当前节点可用的最新控制器采集包。
+
+        API: GET /node/sidecar/collector_bundle?node_id={node_id}
+
+        返回一个短期下载令牌和包元数据。令牌与安装页使用同一套
+        InstallTokenService，10 分钟有效、最多 3 次；agent 下载后应自行
+        校验 sha256，不能只信任 URL。
+        """
+        node_id = request.query_params.get("node_id")
+        check_token_auth(node_id, request)
+        node = Node.objects.filter(id=node_id).first()
+        if not node:
+            raise ValidationAppException("Node not found")
+        arch = normalize_cpu_architecture(node.cpu_architecture) or NodeConstants.X86_64_ARCH
+        packages = PackageVersion.objects.filter(
+            status=PackageVersion.STATUS_READY,
+            type="controller",
+            os=node.operating_system,
+        )
+        if arch == NodeConstants.X86_64_ARCH:
+            packages = packages.filter(Q(cpu_architecture=arch) | Q(cpu_architecture=""))
+        else:
+            packages = packages.filter(cpu_architecture=arch)
+        package = max(packages, key=lambda item: VersionUtils.parse_version(item.version), default=None)
+        if not package:
+            raise ValidationAppException("No controller package found for this node")
+        if not package.sha256:
+            raise ValidationAppException("Controller package has no sha256")
+        token = InstallTokenService.generate_download_token(str(package.id), node_id)
+        url = request.build_absolute_uri(
+            f"/api/v1/node_mgmt/open_api/download/fusion_collector/{package.id}?token={token}"
+        )
+        return JsonResponse(
+            {
+                "version": package.version,
+                "package_id": package.id,
+                "name": package.name,
+                "sha256": package.sha256,
+                "os": node.operating_system,
+                "arch": arch,
+                "bundle_url": url,
+                "expires_in": InstallerConstants.DOWNLOAD_TOKEN_EXPIRE_TIME,
+            }
+        )
 
     @action(
         detail=False,
