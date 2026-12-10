@@ -18,6 +18,7 @@ class NodeSerializer(serializers.ModelSerializer):
             "operating_system",
             "cpu_architecture",
             "status",
+            "capabilities",
             "cloud_region",
             "updated_at",
             "organization",
