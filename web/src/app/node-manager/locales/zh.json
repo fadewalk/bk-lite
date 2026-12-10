@@ -551,7 +551,9 @@
         "optInDisabled": "未启用",
         "optInNotInstalled": "未安装采集包",
         "optInDriverMissing": "缺少 Npcap",
-        "optInDriverHint": "先在节点上安装 Npcap（npcap.com 官方安装器，默认选项），驱动就绪后刷新再启用。"
+        "optInDriverHint": "先在节点上安装 Npcap（npcap.com 官方安装器，默认选项），驱动就绪后刷新再启用。",
+        "optInSwitchOn": "启用后可采集该节点的网络流量",
+        "optInSwitchOff": "关闭后将停止该节点的抓包采集"
       },
       "editform": {
         "Introduction": "简介",

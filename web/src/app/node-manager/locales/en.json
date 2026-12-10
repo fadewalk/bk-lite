@@ -551,7 +551,9 @@
         "optInDisabled": "Disabled",
         "optInNotInstalled": "Collector not installed",
         "optInDriverMissing": "Npcap missing",
-        "optInDriverHint": "Install Npcap on the node first (official installer from npcap.com, default options), then refresh and enable."
+        "optInDriverHint": "Install Npcap on the node first (official installer from npcap.com, default options), then refresh and enable.",
+        "optInSwitchOn": "Turn on to capture traffic on this node",
+        "optInSwitchOff": "Turn off to stop packet capture on this node"
       },
       "editform": {
         "Introduction": "Introduction",

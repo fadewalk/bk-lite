@@ -1,7 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { message, Switch, Tag } from 'antd';
+import { message, Switch, Tag, Tooltip } from 'antd';
+import {
+  CheckCircleFilled,
+  ExclamationCircleFilled,
+  InboxOutlined,
+  MinusCircleFilled
+} from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import useNodeManagerApi from '@/app/node-manager/api';
 import PermissionWrapper from '@/components/permission';
@@ -65,23 +71,27 @@ const CollectorOptInPanel: React.FC<CollectorOptInPanelProps> = ({
     if (!row.installed) {
       return {
         text: t('node-manager.cloudregion.node.optInNotInstalled'),
-        color: 'default'
+        color: 'default',
+        icon: <InboxOutlined />
       };
     }
     if (!row.driver_ok) {
       return {
         text: t('node-manager.cloudregion.node.optInDriverMissing'),
-        color: 'orange'
+        color: 'orange',
+        icon: <ExclamationCircleFilled />
       };
     }
     return row.enabled
       ? {
         text: t('node-manager.cloudregion.node.optInEnabled'),
-        color: 'green'
+        color: 'green',
+        icon: <CheckCircleFilled />
       }
       : {
         text: t('node-manager.cloudregion.node.optInDisabled'),
-        color: 'default'
+        color: 'default',
+        icon: <MinusCircleFilled />
       };
   };
 
@@ -120,7 +130,7 @@ const CollectorOptInPanel: React.FC<CollectorOptInPanelProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-sm">
                   <span className="truncate">{row.collector}</span>
-                  <Tag color={meta.color} className="mr-0">
+                  <Tag color={meta.color} className="mr-0" icon={meta.icon}>
                     {meta.text}
                   </Tag>
                 </div>
@@ -131,13 +141,23 @@ const CollectorOptInPanel: React.FC<CollectorOptInPanelProps> = ({
                 )}
               </div>
               <PermissionWrapper requiredPermissions={['OperateCollector']}>
-                <Switch
-                  size="small"
-                  checked={row.enabled}
-                  disabled={disabled}
-                  loading={pending === row.collector}
-                  onChange={(checked) => void handleToggle(row, checked)}
-                />
+                <Tooltip
+                  title={
+                    disabled
+                      ? meta.text
+                      : row.enabled
+                        ? t('node-manager.cloudregion.node.optInSwitchOff')
+                        : t('node-manager.cloudregion.node.optInSwitchOn')
+                  }
+                >
+                  <Switch
+                    size="small"
+                    checked={row.enabled}
+                    disabled={disabled}
+                    loading={pending === row.collector}
+                    onChange={(checked) => void handleToggle(row, checked)}
+                  />
+                </Tooltip>
               </PermissionWrapper>
             </div>
           );

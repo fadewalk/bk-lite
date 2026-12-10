@@ -541,6 +541,19 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
 
     const pushStatus = (form.push_status || {}) as ModulePushStatusMap;
 
+    // 监控/CMDB 的实例 ID 在服务端按 tuple 字符串存储（如 "('1_os_10.0.0.1',)"），展示时还原成可读值
+    const formatInstanceId = (value?: string | null) => {
+      const raw = String(value || '').trim();
+      if (!raw) return '--';
+      const match = raw.match(/^\(([\s\S]*)\)$/);
+      if (!match) return raw;
+      const parts = match[1]
+        .split(',')
+        .map((item) => item.trim().replace(/^['"]|['"]$/g, ''))
+        .filter(Boolean);
+      return parts.length ? parts.join(' / ') : raw;
+    };
+
     const formatPushState = (target: ModulePushTarget) => {
       const state = pushStatus?.[target]?.state;
       if (!state) {
@@ -762,7 +775,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                     <Space size="middle" wrap>
                       <span>
                         {t('node-manager.cloudregion.node.monitorId')}：
-                        {form.monitor_id || '--'}
+                        {formatInstanceId(form.monitor_id)}
                       </span>
                       <span>
                         {t('node-manager.cloudregion.node.pushStatus')}：
