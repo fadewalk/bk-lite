@@ -39,6 +39,16 @@ def _is_installed(node: Node, collector: Collector) -> bool:
     return Sidecar._collector_available_on_node(collector, node.capabilities)
 
 
+def _check_driver(node: Node, collector: Collector) -> None:
+    """抓包类采集器还依赖内核驱动，节点明确上报缺失时不要放行。"""
+    if collector.name.lower() != "packetbeat" or node.operating_system != "windows":
+        return
+    capabilities = node.capabilities if isinstance(node.capabilities, dict) else {}
+    drivers = capabilities.get("drivers")
+    if isinstance(drivers, dict) and not drivers.get("npcap"):
+        raise CollectorOptInError(f"节点 {node.id} 未检测到 Npcap 驱动，先安装 Npcap 再启用 {collector.name}")
+
+
 def enable_for_node(node_id: str, collector_name: str) -> dict:
     """给单个节点启用可选采集器。已启用时只做模板刷新。"""
     node = _get_node(node_id)
@@ -48,6 +58,7 @@ def enable_for_node(node_id: str, collector_name: str) -> dict:
         raise CollectorOptInError(f"节点 {node.id} 没有上报采集器 {collector.name} 的二进制，先安装采集包或确认 executable_path")
     if not collector.default_config:
         raise CollectorOptInError(f"采集器 {collector.name} 缺少 default_config，无法生成预置配置")
+    _check_driver(node, collector)
 
     existed = NodeCollectorConfiguration.objects.filter(
         node_id=node.id,

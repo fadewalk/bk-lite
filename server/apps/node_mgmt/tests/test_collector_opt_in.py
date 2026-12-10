@@ -108,6 +108,26 @@ def test_enable_rejects_collector_not_reported_by_node():
         enable_for_node(node.id, "Packetbeat")
 
 
+def test_enable_rejects_node_without_npcap_driver():
+    region = _region()
+    node = _node(region, capabilities={"collectors": ["Packetbeat"], "drivers": {"npcap": False}})
+    collector = _packetbeat()
+    guards = _with_node_collector(node, collector)
+    with guards[0], guards[1], pytest.raises(CollectorOptInError, match="Npcap"):
+        enable_for_node(node.id, "Packetbeat")
+
+
+def test_enable_allows_node_that_reported_npcap_driver():
+    region = _region()
+    node = _node(region, capabilities={"collectors": ["Packetbeat"], "drivers": {"npcap": True}})
+    collector = _packetbeat()
+    guards = _with_node_collector(node, collector)
+    with guards[0], guards[1]:
+        result = enable_for_node(node.id, "Packetbeat")
+
+    assert result["already_enabled"] is False
+
+
 def test_enable_rejects_unknown_node():
     with pytest.raises(CollectorOptInError, match="不存在"):
         enable_for_node("node-does-not-exist", "Packetbeat")
