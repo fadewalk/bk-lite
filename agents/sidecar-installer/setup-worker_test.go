@@ -1722,3 +1722,21 @@ func equalStringSlices(a, b []string) bool {
 	}
 	return true
 }
+
+func TestDetectCommonPrefixIgnoresBundleRootMetadata(t *testing.T) {
+	files := []*zip.File{
+		{FileHeader: zip.FileHeader{Name: "SHA256SUMS"}},
+		{FileHeader: zip.FileHeader{Name: "bklite-bundle.json"}},
+		{FileHeader: zip.FileHeader{Name: "fusion-collectors/"}},
+		{FileHeader: zip.FileHeader{Name: "fusion-collectors/install.sh"}},
+		{FileHeader: zip.FileHeader{Name: "fusion-collectors/bin/bklite-supervisor"}},
+	}
+	if got := detectCommonPrefix(files); got != "fusion-collectors/" {
+		t.Fatalf("prefix = %q, want fusion-collectors/", got)
+	}
+
+	files = append(files, &zip.File{FileHeader: zip.FileHeader{Name: "README"}})
+	if got := detectCommonPrefix(files); got != "" {
+		t.Fatalf("prefix with unknown root file = %q, want empty", got)
+	}
+}

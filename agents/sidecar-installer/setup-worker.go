@@ -1311,6 +1311,14 @@ func extract(zipPath, dest string) (int, error) {
 	return count, nil
 }
 
+// controllerPackageRootMetadata lists files the bundle builder keeps next to the
+// payload directory (see bklite-bundle). They must not defeat prefix detection:
+// upstream zips look like "fusion-collectors/... + SHA256SUMS + bklite-bundle.json".
+var controllerPackageRootMetadata = map[string]bool{
+	"SHA256SUMS":         true,
+	"bklite-bundle.json": true,
+}
+
 // detectCommonPrefix finds a common top-level directory prefix if all files share one
 func detectCommonPrefix(files []*zip.File) string {
 	if len(files) == 0 {
@@ -1320,9 +1328,15 @@ func detectCommonPrefix(files []*zip.File) string {
 	var prefix string
 	for _, f := range files {
 		name := f.Name
-		// Get the first path component
+		if f.FileInfo().IsDir() && name != "" && !strings.HasSuffix(name, "/") {
+			name += "/"
+		}
 		idx := strings.Index(name, "/")
 		if idx == -1 {
+			// Root-level metadata lives beside the payload directory, not inside it.
+			if controllerPackageRootMetadata[name] {
+				continue
+			}
 			// File at root level, no common prefix
 			return ""
 		}
