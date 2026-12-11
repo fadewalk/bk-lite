@@ -171,16 +171,26 @@ func listWindowsRetainedBackupDirs() ([]string, error) {
 }
 
 func stopAndDeleteSidecarService() error {
-	queryOutput, queryErr := exec.Command("sc.exe", "query", windowsSidecarServiceName).CombinedOutput()
+	// 两个名字都清：新装是 bklite-supervisor，存量节点还是 sidecar。
+	for _, service := range []string{windowsSupervisorServiceName, windowsSidecarServiceName} {
+		if err := stopAndDeleteNamedService(service); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func stopAndDeleteNamedService(service string) error {
+	queryOutput, queryErr := exec.Command("sc.exe", "query", service).CombinedOutput()
 	if queryErr != nil {
 		if serviceOutputMissing(queryOutput) {
 			return nil
 		}
-		return errors.New("query sidecar service")
+		return fmt.Errorf("query %s service", service)
 	}
 	if !strings.Contains(string(queryOutput), "STOPPED") {
-		_, _ = exec.Command("sc.exe", "stop", windowsSidecarServiceName).CombinedOutput()
-		if err := waitForSidecar(func(output []byte, err error) bool {
+		_, _ = exec.Command("sc.exe", "stop", service).CombinedOutput()
+		if err := waitForService(service, func(output []byte, err error) bool {
 			if err != nil && serviceOutputMissing(output) {
 				return true
 			}
@@ -189,11 +199,11 @@ func stopAndDeleteSidecarService() error {
 			return err
 		}
 	}
-	deleteOutput, deleteErr := exec.Command("sc.exe", "delete", windowsSidecarServiceName).CombinedOutput()
+	deleteOutput, deleteErr := exec.Command("sc.exe", "delete", service).CombinedOutput()
 	if deleteErr != nil && !serviceDeleteAccepted(deleteErr, deleteOutput) {
-		return errors.New("delete sidecar service")
+		return fmt.Errorf("delete %s service", service)
 	}
-	return waitForSidecar(func(output []byte, err error) bool {
+	return waitForService(service, func(output []byte, err error) bool {
 		return err != nil && serviceOutputMissing(output)
 	})
 }
@@ -219,9 +229,9 @@ func serviceDeleteAccepted(err error, output []byte) bool {
 	}
 }
 
-func waitForSidecar(done func(output []byte, err error) bool) error {
+func waitForService(service string, done func(output []byte, err error) bool) error {
 	for attempt := 0; attempt < windowsServiceTransitionAttempts; attempt++ {
-		output, err := exec.Command("sc.exe", "query", windowsSidecarServiceName).CombinedOutput()
+		output, err := exec.Command("sc.exe", "query", service).CombinedOutput()
 		if done(output, err) {
 			return nil
 		}
@@ -229,7 +239,7 @@ func waitForSidecar(done func(output []byte, err error) bool) error {
 			time.Sleep(time.Second)
 		}
 	}
-	return errors.New("timed out waiting for sidecar service")
+	return fmt.Errorf("timed out waiting for %s service", service)
 }
 
 // 静默卸载必须把子进程退出码交还给调用方；ShellExecute 拿不到这个结果。

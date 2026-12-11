@@ -16,6 +16,7 @@ const (
 	windowsOriginalUninstallName = "original-uninstall.exe"
 	windowsInstallerIconName     = "installer.ico"
 	windowsSidecarServiceName    = "sidecar"
+	windowsSupervisorServiceName = "bklite-supervisor"
 	windowsUninstallConfirmedArg = "--bklite-uninstall-confirmed"
 	windowsUninstallRegistryKey  = `Software\Microsoft\Windows\CurrentVersion\Uninstall\CollectorSidecar`
 	windowsProductRegistryKey    = `Software\FusionCollectors\Sidecar`
@@ -161,7 +162,7 @@ func cleanWindowsParts(path string) []string {
 func programRegistryOps(version string, iconExists bool) []registryValueOp {
 	version = strings.TrimSpace(version)
 	ops := []registryValueOp{
-		{Name: "DisplayName", Kind: registryValueString, String: "Collector Sidecar"},
+		{Name: "DisplayName", Kind: registryValueString, String: "bklite Supervisor"},
 		{Name: "Publisher", Kind: registryValueString, String: "BK-Lite"},
 	}
 	if version == "" {

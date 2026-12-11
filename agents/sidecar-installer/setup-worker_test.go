@@ -435,8 +435,13 @@ func TestStopLinuxControllerServiceSkipsMissingUnit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("missing service should be a successful fresh install: %v", err)
 	}
-	if len(calls) != 1 || !strings.Contains(calls[0], "systemctl show") {
-		t.Fatalf("unexpected service commands: %v", calls)
+	if len(calls) != len(linuxControllerServices) {
+		t.Fatalf("expected one probe per candidate unit, got %v", calls)
+	}
+	for _, call := range calls {
+		if !strings.Contains(call, "systemctl show") {
+			t.Fatalf("unexpected service commands: %v", calls)
+		}
 	}
 }
 
@@ -454,8 +459,17 @@ func TestStopLinuxControllerServiceStopsLoadedUnit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stop loaded service: %v", err)
 	}
-	if len(calls) != 2 || calls[1] != "systemctl stop bk-sidecar.service" {
-		t.Fatalf("expected systemctl stop after checking the unit, got %v", calls)
+	for _, service := range linuxControllerServices {
+		found := false
+		for _, call := range calls {
+			if call == "systemctl stop "+service {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected systemctl stop %s, got %v", service, calls)
+		}
 	}
 }
 
@@ -483,8 +497,13 @@ func TestStopLinuxControllerServiceSupportsSystemd219FreshInstall(t *testing.T) 
 	if err != nil {
 		t.Fatalf("systemd 219 fresh install must not fail: %v", err)
 	}
-	if len(calls) != 1 || calls[0] != "systemctl show --property=LoadState bk-sidecar.service" {
+	if len(calls) != len(linuxControllerServices) {
 		t.Fatalf("systemctl show must stay compatible with systemd 219, got %v", calls)
+	}
+	for _, call := range calls {
+		if !strings.HasPrefix(call, "systemctl show --property=LoadState ") {
+			t.Fatalf("systemctl show must stay compatible with systemd 219, got %v", calls)
+		}
 	}
 }
 
@@ -499,8 +518,43 @@ func TestStopLinuxControllerServiceSupportsSystemd219LoadedUnit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("systemd 219 upgrade must stop the existing unit: %v", err)
 	}
-	if len(calls) != 2 || calls[1] != "systemctl stop bk-sidecar.service" {
-		t.Fatalf("expected systemctl stop after checking the unit, got %v", calls)
+	for _, service := range linuxControllerServices {
+		found := false
+		for _, call := range calls {
+			if call == "systemctl stop "+service {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected systemctl stop %s, got %v", service, calls)
+		}
+	}
+}
+
+func TestResolveControllerBinaryPrefersSupervisor(t *testing.T) {
+	dir := t.TempDir()
+
+	if _, _, err := resolveControllerBinary(dir); err == nil {
+		t.Fatal("empty directory must not resolve a controller binary")
+	}
+
+	legacyPath := filepath.Join(dir, controllerBinaryLegacy)
+	if err := os.WriteFile(legacyPath, []byte("legacy"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	path, supervisor, err := resolveControllerBinary(dir)
+	if err != nil || supervisor || path != legacyPath {
+		t.Fatalf("legacy package should resolve to %s, got %s (supervisor=%v, err=%v)", legacyPath, path, supervisor, err)
+	}
+
+	supervisorPath := filepath.Join(dir, controllerBinarySupervisor)
+	if err := os.WriteFile(supervisorPath, []byte("supervisor"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	path, supervisor, err = resolveControllerBinary(dir)
+	if err != nil || !supervisor || path != supervisorPath {
+		t.Fatalf("new package should prefer %s, got %s (supervisor=%v, err=%v)", supervisorPath, path, supervisor, err)
 	}
 }
 
@@ -514,8 +568,17 @@ func TestStopLinuxControllerServiceContinuesWhenLoadStateIsUnavailable(t *testin
 	if err != nil {
 		t.Fatalf("an unusable load state query must not abort the install: %v", err)
 	}
-	if len(calls) != 2 || calls[1] != "systemctl stop bk-sidecar.service" {
-		t.Fatalf("expected a best-effort stop attempt, got %v", calls)
+	for _, service := range linuxControllerServices {
+		found := false
+		for _, call := range calls {
+			if call == "systemctl stop "+service {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected a best-effort stop of %s, got %v", service, calls)
+		}
 	}
 }
 

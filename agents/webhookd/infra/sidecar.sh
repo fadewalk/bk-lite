@@ -48,7 +48,7 @@ $GroupId = "${GROUP_ID}"
 # Leave empty if you have already extracted the package to the installation directory
 $DownloadUrl = "${DOWNLOAD_URL}"
 
-# [可选] Installation directory (default: C:\collector-sidecar\)
+# [可选] Installation directory (default: C:\fusion-collectors\)
 $InstallDir = "${INSTALL_DIR}"
 
 # ============================================
@@ -180,49 +180,61 @@ collector_binaries_accesslist:
 }
 
 function Register-Service {
-    # Verify collector-sidecar.exe exists
-    $exePath = "${INSTALL_PATH}collector-sidecar.exe"
-    if (-not (Test-Path -Path $exePath)) {
-        throw "Collector executable not found: $exePath. Please ensure the package is downloaded and extracted correctly."
+    # 新包带自研 supervisor，存量包还是 collector-sidecar；两种都认，新包优先。
+    $exeName = "bklite-supervisor.exe"
+    $serviceName = "bklite-supervisor"
+    if (-not (Test-Path -Path "${INSTALL_PATH}$exeName")) {
+        $exeName = "collector-sidecar.exe"
+        $serviceName = "sidecar"
     }
-    Write-Host "Verified collector executable: $exePath"
+    $exePath = "${INSTALL_PATH}$exeName"
+    if (-not (Test-Path -Path $exePath)) {
+        throw "Controller executable not found: $exePath. Please ensure the package is downloaded and extracted correctly."
+    }
+    Write-Host "Verified controller executable: $exePath"
     
     # Register service to Windows service, create service with minimal parameters
-    $binPath = "${INSTALL_PATH}collector-sidecar.exe -c ${INSTALL_PATH}sidecar.yml"
+    $binPath = "${INSTALL_PATH}$exeName -c ${INSTALL_PATH}sidecar.yml"
+    if ($exeName -eq "bklite-supervisor.exe") {
+        # supervisor 的 svc.Run 服务名必须和 SCM 注册名一致，显式传
+        $binPath = "$binPath -service-name $serviceName"
+    }
     
-    # Check if service already exists
-    $existingService = Get-Service -Name "sidecar" -ErrorAction SilentlyContinue
-    if ($existingService) {
-        Write-Host "Service already exists, stopping and removing..."
-        Stop-Service -Name "sidecar" -Force -ErrorAction SilentlyContinue
-        sc.exe delete sidecar
-        
-        # Wait for service to be fully deleted (up to 10 seconds)
-        $maxAttempts = 10
-        $attempt = 0
-        do {
-            Start-Sleep -Seconds 1
-            $attempt++
-            $stillExists = Get-Service -Name "sidecar" -ErrorAction SilentlyContinue
-        } while ($stillExists -and $attempt -lt $maxAttempts)
-        
-        if ($stillExists) {
-            Write-Host "Warning: Service may not be fully deleted" -ForegroundColor Yellow
-        } else {
-            Write-Host "Service deleted successfully"
+    # 两个服务名都清一遍：升级时可能残留老 sidecar 服务
+    foreach ($name in @("bklite-supervisor", "sidecar")) {
+        $existingService = Get-Service -Name $name -ErrorAction SilentlyContinue
+        if ($existingService) {
+            Write-Host "Service $name already exists, stopping and removing..."
+            Stop-Service -Name $name -Force -ErrorAction SilentlyContinue
+            sc.exe delete $name
+            
+            # Wait for service to be fully deleted (up to 10 seconds)
+            $maxAttempts = 10
+            $attempt = 0
+            do {
+                Start-Sleep -Seconds 1
+                $attempt++
+                $stillExists = Get-Service -Name $name -ErrorAction SilentlyContinue
+            } while ($stillExists -and $attempt -lt $maxAttempts)
+            
+            if ($stillExists) {
+                Write-Host "Warning: Service $name may not be fully deleted" -ForegroundColor Yellow
+            } else {
+                Write-Host "Service $name deleted successfully"
+            }
         }
     }
     
     # Create service
-    $createResult = sc.exe create sidecar binPath= "$binPath" start= auto
+    $createResult = sc.exe create $serviceName binPath= "$binPath" start= auto
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to create service. Error code: $LASTEXITCODE. Output: $createResult"
     }
-    Write-Host "Service registered successfully"
+    Write-Host "Service registered successfully: $serviceName"
     
     # Start service
     Write-Host "Starting service..."
-    $startResult = sc.exe start sidecar
+    $startResult = sc.exe start $serviceName
     if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1056) {  # 1056 = service already running
         Write-Host "Failed to start service. Error code: $LASTEXITCODE" -ForegroundColor Yellow
     }
@@ -236,7 +248,7 @@ function Register-Service {
     while ($waited -lt $maxWait) {
         Start-Sleep -Seconds 1
         $waited++
-        $service = Get-Service -Name "sidecar" -ErrorAction SilentlyContinue
+        $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
         if ($service -and $service.Status -eq "Running") {
             $serviceRunning = $true
             break
@@ -304,7 +316,7 @@ try {
     Write-Host "Config File: ${INSTALL_PATH}sidecar.yml"
     Write-Host "Logs Location: ${INSTALL_PATH}logs"
     Write-Host ""
-    Write-Host "You can check service status with: Get-Service -Name sidecar"
+    Write-Host "You can check service status with: Get-Service -Name bklite-supervisor (存量节点为 sidecar)"
     Write-Host "You can view logs at: ${INSTALL_PATH}logs"
     
     $script:EXITCODE = 0

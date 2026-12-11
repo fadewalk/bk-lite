@@ -33,7 +33,7 @@ func TestRemoteRegistrationWritesProgramRecord(t *testing.T) {
 		t.Fatalf("uninstall.exe = %q", got)
 	}
 	want := []registryValueOp{
-		{Name: "DisplayName", Kind: registryValueString, String: "Collector Sidecar"},
+		{Name: "DisplayName", Kind: registryValueString, String: "bklite Supervisor"},
 		{Name: "Publisher", Kind: registryValueString, String: "BK-Lite"},
 		{Name: "DisplayVersion", Kind: registryValueString, String: "3.2.1"},
 		{Name: "InstallLocation", Kind: registryValueString, String: `C:\fusion-collectors`},
@@ -72,7 +72,7 @@ func TestRemoteRegistrationDeletesEmptyVersionAndMissingIcon(t *testing.T) {
 	if _, ok := fixture.registry.strings["DisplayIcon"]; ok {
 		t.Fatal("missing installer.ico must delete DisplayIcon")
 	}
-	if fixture.registry.strings["DisplayName"] != "Collector Sidecar" || fixture.registry.dwords["NoModify"] != 1 {
+	if fixture.registry.strings["DisplayName"] != "bklite Supervisor" || fixture.registry.dwords["NoModify"] != 1 {
 		t.Fatalf("registration was incomplete: %#v %#v", fixture.registry.strings, fixture.registry.dwords)
 	}
 }

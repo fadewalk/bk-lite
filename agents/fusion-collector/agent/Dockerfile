@@ -21,8 +21,8 @@ RUN apt-get update && \
 
 WORKDIR /opt/fusion-collectors/
 
-# Sidecar 
-ADD ./collector-sidecar collector-sidecar
+# Controller（自研 supervisor，镜像内统一用新名；构建上下文仍按旧名提供文件）
+ADD ./collector-sidecar /opt/fusion-collectors/bklite-supervisor
 ADD ./sidecar.yml sidecar.yml
 ADD ./startup.sh startup.sh
 ADD ./snmptrap-to-socket ./bin/snmptrap-to-socket

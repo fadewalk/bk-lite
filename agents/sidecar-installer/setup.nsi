@@ -1,4 +1,4 @@
-; Collector Sidecar Installer
+; bklite Supervisor Installer
 ; NSIS + Go worker architecture
 ; Key: Worker runs from $PLUGINSDIR, never from $INSTDIR, because it activates
 ; Windows packages by renaming $INSTDIR and cannot rename a directory that the
@@ -226,7 +226,7 @@ Section "Install" SecInstall
 
     WriteUninstaller "$INSTDIR\uninstall.exe"
 
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\CollectorSidecar" "DisplayName" "Collector Sidecar"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\CollectorSidecar" "DisplayName" "bklite Supervisor"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\CollectorSidecar" "UninstallString" '"$INSTDIR\uninstall.exe"'
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\CollectorSidecar" "InstallLocation" "$INSTDIR"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\CollectorSidecar" "Publisher" "BK-Lite"
@@ -243,15 +243,19 @@ SectionEnd
 ; ============================================================================
 
 Section "Uninstall"
+    ; 新装服务名是 bklite-supervisor，存量节点还是 sidecar，两个都要清。
     DetailPrint "Stopping service..."
+    nsExec::ExecToLog 'sc.exe stop bklite-supervisor'
     nsExec::ExecToLog 'sc.exe stop sidecar'
     Sleep 2000
 
     DetailPrint "Removing service..."
+    nsExec::ExecToLog 'sc.exe delete bklite-supervisor'
     nsExec::ExecToLog 'sc.exe delete sidecar'
     Sleep 1000
 
     DetailPrint "Removing files..."
+    Delete "$INSTDIR\bklite-supervisor.exe"
     Delete "$INSTDIR\collector-sidecar.exe"
     Delete "$INSTDIR\sidecar.yml"
     Delete "$INSTDIR\installer.ico"

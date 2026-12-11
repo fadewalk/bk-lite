@@ -34,6 +34,17 @@ var (
 
 const windowsServiceTransitionAttempts = 30
 
+// 控制器二进制的两种包装：新包带自研 supervisor，存量包还是上游 collector-sidecar。
+// 安装器两种都认，新包优先；服务名跟着二进制走，配置文件名始终是 sidecar.yml（服务端契约）。
+const (
+	controllerBinarySupervisor = "bklite-supervisor.exe"
+	controllerBinaryLegacy     = "collector-sidecar.exe"
+	controllerConfigFile       = "sidecar.yml"
+
+	supervisorServiceName = "bklite-supervisor"
+	legacyServiceName     = "sidecar"
+)
+
 type Config struct {
 	ServerURL                string                 `json:"server_url"`
 	APIToken                 string                 `json:"api_token"`
@@ -435,7 +446,7 @@ func run(client *http.Client) {
 	}
 	cfg.InstallDir = filepath.Clean(cfg.InstallDir)
 
-	// Ensure install directory is absolute path (required by collector-sidecar)
+	// Ensure install directory is absolute path (required by the controller)
 	if !filepath.IsAbs(cfg.InstallDir) {
 		absPath, err := filepath.Abs(cfg.InstallDir)
 		if err != nil {
@@ -1376,7 +1387,7 @@ collector_binaries_accesslist:
 		installDir, installDir,
 	)
 
-	configPath := filepath.Join(outputDir, "sidecar.yml")
+	configPath := filepath.Join(outputDir, controllerConfigFile)
 	if err := os.WriteFile(configPath, []byte(content), 0600); err != nil {
 		return err
 	}
@@ -1392,40 +1403,124 @@ type windowsServiceController interface {
 type scWindowsServiceController struct{}
 
 func (controller *scWindowsServiceController) Stop() (bool, error) {
-	queryOutput, queryErr := exec.Command("sc.exe", "query", "sidecar").CombinedOutput()
+	service := activeControllerServiceName()
+	if service == "" {
+		return false, nil
+	}
+	queryOutput, queryErr := exec.Command("sc.exe", "query", service).CombinedOutput()
 	if queryErr != nil {
-		if strings.Contains(string(queryOutput), "1060") || strings.Contains(strings.ToLower(string(queryOutput)), "does not exist") {
+		if serviceOutputMissingText(queryOutput) {
 			return false, nil
 		}
-		return false, fmt.Errorf("sc query failed: %s", strings.TrimSpace(string(queryOutput)))
+		return false, fmt.Errorf("sc query %s failed: %s", service, strings.TrimSpace(string(queryOutput)))
 	}
-	_ = exec.Command("sc.exe", "stop", "sidecar").Run()
+	_ = exec.Command("sc.exe", "stop", service).Run()
 	for attempt := 0; attempt < windowsServiceTransitionAttempts; attempt++ {
-		output, _ := exec.Command("sc.exe", "query", "sidecar").CombinedOutput()
+		output, _ := exec.Command("sc.exe", "query", service).CombinedOutput()
 		if strings.Contains(string(output), "STOPPED") {
 			return true, nil
 		}
 		time.Sleep(time.Second)
 	}
-	return true, fmt.Errorf("sidecar service did not stop within %d seconds", windowsServiceTransitionAttempts)
+	return true, fmt.Errorf("%s service did not stop within %d seconds", service, windowsServiceTransitionAttempts)
 }
 
 func (controller *scWindowsServiceController) Start(installDir string, serviceExisted bool) error {
 	if !serviceExisted {
 		return registerService(installDir)
 	}
-	return startWindowsService(installDir)
+	// 升级换了二进制名时，旧服务的 ImagePath 指向的文件已经不存在，必须删掉重建；
+	// 服务名与二进制名一致时才是单纯重启。
+	_, supervisor, err := resolveControllerBinary(installDir)
+	if err != nil {
+		return err
+	}
+	want := legacyServiceName
+	if supervisor {
+		want = supervisorServiceName
+	}
+	existing := activeControllerServiceName()
+	if existing == want {
+		return startWindowsService(installDir, existing)
+	}
+	if existing != "" {
+		if err := deleteServiceAndWait(existing); err != nil {
+			return err
+		}
+	}
+	return registerService(installDir)
+}
+
+// deleteServiceAndWait 删除服务并等 SCM 真正移除，否则紧接着的 sc create 会命中原服务。
+func deleteServiceAndWait(service string) error {
+	output, err := exec.Command("sc.exe", "delete", service).CombinedOutput()
+	if err != nil && !serviceOutputMissingText(output) {
+		return fmt.Errorf("sc delete %s failed: %s", service, strings.TrimSpace(string(output)))
+	}
+	for attempt := 0; attempt < windowsServiceTransitionAttempts; attempt++ {
+		if !windowsServiceRegistered(service) {
+			return nil
+		}
+		time.Sleep(time.Second)
+	}
+	return fmt.Errorf("%s service still present after delete", service)
 }
 
 func (controller *scWindowsServiceController) Remove() error {
-	deleteOutput, deleteErr := exec.Command("sc.exe", "delete", "sidecar").CombinedOutput()
-	if deleteErr != nil {
-		if strings.Contains(string(deleteOutput), "1060") || strings.Contains(strings.ToLower(string(deleteOutput)), "does not exist") {
-			return nil
+	// 两个名字都删：升级过程中可能残留老的 sidecar 服务。
+	for _, service := range []string{supervisorServiceName, legacyServiceName} {
+		deleteOutput, deleteErr := exec.Command("sc.exe", "delete", service).CombinedOutput()
+		if deleteErr == nil {
+			continue
 		}
-		return fmt.Errorf("sc delete failed: %s", strings.TrimSpace(string(deleteOutput)))
+		if serviceOutputMissingText(deleteOutput) {
+			continue
+		}
+		return fmt.Errorf("sc delete %s failed: %s", service, strings.TrimSpace(string(deleteOutput)))
 	}
 	return nil
+}
+
+// resolveControllerBinary 返回目录里实际存在的控制器二进制，以及它是否为自研 supervisor。
+// 新包只带 bklite-supervisor.exe，存量包只有 collector-sidecar.exe。
+func resolveControllerBinary(dir string) (string, bool, error) {
+	for _, name := range []string{controllerBinarySupervisor, controllerBinaryLegacy} {
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); err == nil {
+			return path, name == controllerBinarySupervisor, nil
+		} else if !os.IsNotExist(err) {
+			return "", false, err
+		}
+	}
+	return "", false, fmt.Errorf("controller binary not found in %s (want %s or %s)", dir, controllerBinarySupervisor, controllerBinaryLegacy)
+}
+
+// activeControllerServiceName 返回当前注册在 SCM 里的控制器服务名，新名优先。
+// 存量节点升级时服务名还是 sidecar，只认新名会导致老服务永远停不掉。
+func activeControllerServiceName() string {
+	for _, service := range []string{supervisorServiceName, legacyServiceName} {
+		if windowsServiceRegistered(service) {
+			return service
+		}
+	}
+	return ""
+}
+
+func windowsServiceRegistered(service string) bool {
+	output, err := exec.Command("sc.exe", "query", service).CombinedOutput()
+	if err == nil {
+		return true
+	}
+	if serviceOutputMissingText(output) {
+		return false
+	}
+	// 查询失败但服务存在（例如权限不足）：当作已注册，让后续 sc stop 报真实错误。
+	return true
+}
+
+func serviceOutputMissingText(output []byte) bool {
+	text := strings.ToLower(string(output))
+	return strings.Contains(string(output), "1060") || strings.Contains(text, "does not exist")
 }
 
 type linuxPackagePhaseError struct {
@@ -1480,24 +1575,28 @@ func parseSystemdLoadState(output []byte) string {
 	return ""
 }
 
+// 新包注册 bklite-supervisor.service，存量包是 bk-sidecar.service。
+var linuxControllerServices = []string{"bklite-supervisor.service", "bk-sidecar.service"}
+
 func stopLinuxControllerServiceWithCommand(runCommand func(string, ...string) ([]byte, error)) error {
 	// 旧版 systemd 查询不存在的单元也可能以非零码退出，因此以 LoadState 取值为准，
 	// 而不是以退出码为准。
-	output, _ := runCommand("systemctl", "show", "--property=LoadState", "bk-sidecar.service")
-	loadState := parseSystemdLoadState(output)
-	if loadState == "not-found" {
-		return nil
-	}
-	if loadState == "" {
-		// 查询本身不可用时无法判断单元是否存在，仍尽量停一次，但不能因为查询失败就
-		// 中止安装；真正的文件占用会在解压阶段暴露。
-		_, _ = runCommand("systemctl", "stop", "bk-sidecar.service")
-		return nil
-	}
-
-	output, err := runCommand("systemctl", "stop", "bk-sidecar.service")
-	if err != nil {
-		return fmt.Errorf("systemctl stop bk-sidecar.service: %w: %s", err, strings.TrimSpace(string(output)))
+	for _, service := range linuxControllerServices {
+		output, _ := runCommand("systemctl", "show", "--property=LoadState", service)
+		loadState := parseSystemdLoadState(output)
+		if loadState == "not-found" {
+			continue
+		}
+		if loadState == "" {
+			// 查询本身不可用时无法判断单元是否存在，仍尽量停一次，但不能因为查询失败就
+			// 中止安装；真正的文件占用会在解压阶段暴露。
+			_, _ = runCommand("systemctl", "stop", service)
+			continue
+		}
+		output, err := runCommand("systemctl", "stop", service)
+		if err != nil {
+			return fmt.Errorf("systemctl stop %s: %w: %s", service, err, strings.TrimSpace(string(output)))
+		}
 	}
 	return nil
 }
@@ -1629,7 +1728,7 @@ func recoverInterruptedWindowsInstallation(
 	if !backupInfo.IsDir() {
 		return fmt.Errorf("interrupted installation backup is not a directory: %s", backupDir)
 	}
-	if _, err := os.Stat(filepath.Join(backupDir, "collector-sidecar.exe")); err != nil {
+	if _, _, err := resolveControllerBinary(backupDir); err != nil {
 		return fmt.Errorf("interrupted installation backup is invalid: %w", err)
 	}
 	serviceExisted, err := controller.Stop()
@@ -1903,8 +2002,8 @@ func installWindowsPackageWithProgress(
 	if err := writeConfigTo(cfg, stagingDir); err != nil {
 		return fmt.Errorf("write staged configuration: %w", err)
 	}
-	if _, err := os.Stat(filepath.Join(stagingDir, "collector-sidecar.exe")); err != nil {
-		return fmt.Errorf("staged collector-sidecar.exe validation failed: %w", err)
+	if _, _, err := resolveControllerBinary(stagingDir); err != nil {
+		return fmt.Errorf("staged controller binary validation failed: %w", err)
 	}
 	reportWindowsInstallProgress(progress, "configure_runtime", "success", "Installer runtime configured")
 
@@ -2042,57 +2141,69 @@ func installWindowsPackageWithProgress(
 }
 
 func registerService(installDir string) error {
-	exePath := filepath.Join(installDir, "collector-sidecar.exe")
-	cfgPath := filepath.Join(installDir, "sidecar.yml")
-
-	if _, err := os.Stat(exePath); os.IsNotExist(err) {
-		return fmt.Errorf("collector-sidecar.exe not found at %s", exePath)
+	exePath, supervisor, err := resolveControllerBinary(installDir)
+	if err != nil {
+		return err
 	}
+	cfgPath := filepath.Join(installDir, controllerConfigFile)
 
 	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
-		return fmt.Errorf("sidecar.yml not found at %s", cfgPath)
+		return fmt.Errorf("%s not found at %s", controllerConfigFile, cfgPath)
 	}
 
+	service := legacyServiceName
+	displayName := "Collector Sidecar"
+	description := "Collector Sidecar - Log and metric collector agent"
 	binPath := fmt.Sprintf(`"%s" -c "%s"`, exePath, cfgPath)
+	if supervisor {
+		service = supervisorServiceName
+		displayName = "bklite Supervisor"
+		description = "bklite Supervisor - node collector supervisor (MIT)"
+		// supervisor 的 svc.Run 服务名必须与 SCM 注册名一致，显式传，不依赖默认值。
+		binPath = fmt.Sprintf(`"%s" -c "%s" -service-name %s`, exePath, cfgPath, service)
+	}
 
-	out, err := exec.Command("sc.exe", "create", "sidecar",
+	out, err := exec.Command("sc.exe", "create", service,
 		"binPath=", binPath,
 		"start=", "auto",
-		"DisplayName=", "Collector Sidecar",
+		"DisplayName=", displayName,
 	).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("sc create failed: %s\n\nTroubleshooting:\n  1. Run as Administrator\n  2. Check: sc.exe query sidecar\n  3. Manual delete: sc.exe delete sidecar", strings.TrimSpace(string(out)))
+		return fmt.Errorf("sc create %s failed: %s\n\nTroubleshooting:\n  1. Run as Administrator\n  2. Check: sc.exe query %s\n  3. Manual delete: sc.exe delete %s", service, strings.TrimSpace(string(out)), service, service)
 	}
 
-	exec.Command("sc.exe", "description", "sidecar", "Collector Sidecar - Log and metric collector agent").Run()
+	exec.Command("sc.exe", "description", service, description).Run()
 
-	return startWindowsService(installDir)
+	return startWindowsService(installDir, service)
 }
 
-func startWindowsService(installDir string) error {
-	exePath := filepath.Join(installDir, "collector-sidecar.exe")
-	cfgPath := filepath.Join(installDir, "sidecar.yml")
+func startWindowsService(installDir, service string) error {
+	exePath, _, resolveErr := resolveControllerBinary(installDir)
+	if resolveErr != nil {
+		exePath = filepath.Join(installDir, controllerBinaryLegacy)
+	}
+	cfgPath := filepath.Join(installDir, controllerConfigFile)
 	logPath := filepath.Join(installDir, "logs")
 
-	out, err := exec.Command("sc.exe", "start", "sidecar").CombinedOutput()
+	out, err := exec.Command("sc.exe", "start", service).CombinedOutput()
 	if err != nil {
-		return serviceStartError(string(out), exePath, cfgPath, logPath)
+		return serviceStartError(service, string(out), exePath, cfgPath, logPath)
 	}
 
 	for i := 0; i < windowsServiceTransitionAttempts; i++ {
 		time.Sleep(time.Second)
-		out, _ := exec.Command("sc.exe", "query", "sidecar").Output()
+		out, _ := exec.Command("sc.exe", "query", service).Output()
 		if strings.Contains(string(out), "RUNNING") {
 			log("      Service is running")
 			return nil
 		}
 	}
 
-	out, _ = exec.Command("sc.exe", "query", "sidecar").Output()
-	return serviceStartError(string(out), exePath, cfgPath, logPath)
+	out, _ = exec.Command("sc.exe", "query", service).Output()
+	return serviceStartError(service, string(out), exePath, cfgPath, logPath)
 }
 
-func serviceStartError(scOutput, exePath, cfgPath, logPath string) error {
+func serviceStartError(service, scOutput, exePath, cfgPath, logPath string) error {
 	return fmt.Errorf(`service failed to start
 
 sc.exe output:
@@ -2100,8 +2211,8 @@ sc.exe output:
 
 Troubleshooting steps:
   1. Check service status:
-     sc.exe query sidecar
-     sc.exe qc sidecar
+     sc.exe query %s
+     sc.exe qc %s
 
   2. Test executable directly:
      "%s" -c "%s"
@@ -2116,8 +2227,8 @@ Troubleshooting steps:
      eventvwr.msc -> Windows Logs -> Application
 
   6. Manual service control:
-     sc.exe stop sidecar
-     sc.exe delete sidecar
-     sc.exe create sidecar binPath= "..." start= auto`,
-		strings.TrimSpace(scOutput), exePath, cfgPath, logPath, cfgPath)
+     sc.exe stop %s
+     sc.exe delete %s
+     sc.exe create %s binPath= "..." start= auto`,
+		strings.TrimSpace(scOutput), service, service, exePath, cfgPath, logPath, cfgPath, service, service, service)
 }
