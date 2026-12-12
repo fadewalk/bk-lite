@@ -1455,7 +1455,15 @@ func (controller *scWindowsServiceController) Start(installDir string, serviceEx
 	}
 	existing := activeControllerServiceName()
 	if existing == want {
-		return startWindowsService(installDir, existing)
+		// 同名服务也可能指向旧安装目录（例如测试目录迁到生产目录）。ImagePath
+		// 不一致时不能只重启，否则 SCM 会继续拉起旧路径的二进制。
+		if windowsServicePathMatches(existing, installDir) {
+			return startWindowsService(installDir, existing)
+		}
+		if err := deleteServiceAndWait(existing); err != nil {
+			return err
+		}
+		return registerService(installDir)
 	}
 	if existing != "" {
 		if err := deleteServiceAndWait(existing); err != nil {
@@ -1463,6 +1471,27 @@ func (controller *scWindowsServiceController) Start(installDir string, serviceEx
 		}
 	}
 	return registerService(installDir)
+}
+
+// windowsServicePathMatches 检查 SCM 里注册的 ImagePath 是否指向当前安装目录。
+func windowsServicePathMatches(service, installDir string) bool {
+	exePath, supervisor, err := resolveControllerBinary(installDir)
+	if err != nil {
+		return false
+	}
+	cfgPath := filepath.Join(installDir, controllerConfigFile)
+	want := fmt.Sprintf(`"%s" -c "%s"`, exePath, cfgPath)
+	if supervisor {
+		want += " -service-name " + supervisorServiceName
+	}
+	out, err := exec.Command("sc.exe", "qc", service).CombinedOutput()
+	if err != nil {
+		return false
+	}
+	normalize := func(v string) string {
+		return strings.ToLower(strings.ReplaceAll(v, "/", `\`))
+	}
+	return strings.Contains(normalize(string(out)), normalize(want))
 }
 
 // deleteServiceAndWait 删除服务并等 SCM 真正移除，否则紧接着的 sc create 会命中原服务。
