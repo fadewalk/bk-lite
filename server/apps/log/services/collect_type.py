@@ -226,30 +226,18 @@ class CollectTypeService:
             if child_config_env:
                 child_env = {**(child_env or {}), **child_config_env}
             if collect_type_obj.collector == "Packetbeat" and collect_type_obj.name == "flows" and isinstance(child_content, dict):
-                operating_system = "linux"
-                if node_id:
-                    nodes_info = NodeMgmt().get_nodes_by_ids([node_id])
-                    if nodes_info:
-                        operating_system = nodes_info[0].get("operating_system", "linux")
-                raw_device = child_content.get("device")
-                if raw_device is None:
-                    raw_device = (child_env or {}).get("PACKETBEAT_DEVICE_INPUT")
-                if raw_device is None:
-                    raw_device = (child_env or {}).get("PACKETBEAT_DEVICE")
-                # 留空表示按节点系统取默认值；不能兜成 any，Windows 没有这个伪设备。
+                merged_env = child_env or {}
+                if "device" in child_content:
+                    raw_device = child_content.get("device")
+                elif "PACKETBEAT_DEVICE_INPUT" in merged_env:
+                    raw_device = merged_env.get("PACKETBEAT_DEVICE_INPUT")
+                else:
+                    raw_device = merged_env.get("PACKETBEAT_DEVICE")
                 raw_device = str(raw_device or "").strip()
-                Controller.validate_packetbeat_device(
-                    {
-                        "collector": collect_type_obj.collector,
-                        "collect_type": collect_type_obj.name,
-                        "device": raw_device,
-                        "operating_system": operating_system,
-                    }
-                )
                 child_env = {
-                    **(child_env or {}),
+                    **merged_env,
                     "PACKETBEAT_DEVICE_INPUT": raw_device,
-                    "PACKETBEAT_DEVICE": Controller.normalize_packetbeat_device(raw_device, operating_system),
+                    "PACKETBEAT_DEVICE": raw_device,
                 }
             NodeMgmt().update_child_config_content(child_info["id"], content, child_env)
 

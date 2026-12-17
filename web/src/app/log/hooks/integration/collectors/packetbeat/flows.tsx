@@ -134,7 +134,6 @@ export const usePacketbeatConfig = () => {
               throw new Error('网络流量采集至少开启 HTTP 或 TCP/UDP');
             }
             const ports = normalizePorts(formData.ports);
-            // 留空交给服务端按节点系统决定默认网卡：windows 用 default_route，linux 用 any
             const device = (formData.device || '').trim();
             return {
               child: {

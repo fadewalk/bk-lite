@@ -158,52 +158,13 @@ class Controller:
             raise BaseAppException("HTTP 监听端口必须是 1-65535 的数字")
 
     @staticmethod
-    def default_packetbeat_device(operating_system: str = "linux") -> str:
-        """Windows 默认按默认路由选网卡。
-
-        写死索引 0 会落到 WAN Miniport，link type 是 Raw，Packetbeat 8.15 直接退出。
-        """
-        return "default_route" if operating_system == "windows" else "any"
-
-    @staticmethod
-    def normalize_packetbeat_device(device: str, operating_system: str = "linux") -> str:
-        default_device = Controller.default_packetbeat_device(operating_system)
-        device_value = str(device or "").strip()
-        if not device_value:
-            return default_device
-
-        devices = [item.strip() for item in device_value.split(",") if item.strip()]
-        if len(devices) > 1 and operating_system != "windows":
-            return "any"
-        return devices[0] if devices else default_device
-
-    @staticmethod
-    def validate_packetbeat_device(config_info: dict):
-        """Windows 只认 default_route、网卡索引或 \\Device\\NPF_{GUID}。
-
-        ``any`` 是 libpcap 在 Linux 上的伪设备，Windows 上 Packetbeat 启动即
-        ``Exiting: any interface is not supported on windows``，所以在下发前直接拦掉。
-        """
-
-        if config_info.get("collector") != "Packetbeat" or config_info.get("collect_type") != "flows":
-            return
-        if config_info.get("operating_system", "linux") != "windows":
-            return
-
-        device = str(config_info.get("device") or "").strip()
-        if device.lower() == "any":
-            raise BaseAppException("Windows 节点不支持 any 网卡，请留空使用默认路由所在网卡，或填写网卡索引/名称")
-
-    @staticmethod
     def build_child_env_config(env_config: dict, config_id: str, config_info: dict):
         child_env_config = {f"{key.upper()}__{config_id.upper()}": value for key, value in env_config.items()}
         if config_info.get("collector") == "Packetbeat" and config_info.get("collect_type") == "flows":
-            # 留空表示按节点操作系统取默认值（windows: default_route / linux: any），
-            # 不能在这里兜成 any，否则 Windows 会拿到一个不存在的伪设备。
+            # 两个键都写用户原样输入。子配置 env 是整体替换，空字符串用来清掉旧值。
             raw_device = str(config_info.get("device") or "").strip()
-            operating_system = config_info.get("operating_system", "linux")
             child_env_config["PACKETBEAT_DEVICE_INPUT"] = raw_device
-            child_env_config["PACKETBEAT_DEVICE"] = Controller.normalize_packetbeat_device(raw_device, operating_system)
+            child_env_config["PACKETBEAT_DEVICE"] = raw_device
         return child_env_config
 
     def controller(self):
@@ -232,7 +193,6 @@ class Controller:
         for config_info in configs:
             self.validate_packetbeat_network_switches(config_info)
             self.validate_packetbeat_http_ports(config_info)
-            self.validate_packetbeat_device({**config_info, "operating_system": node_os_map.get(config_info["node_id"], "linux")})
             template_dir = os.path.join(base_dir, config_info["collector"], config_info["collect_type"])
             templates = self.get_template_info_by_type(template_dir, config_info["collect_type"])
             env_config = {k[4:]: v for k, v in config_info.items() if k.startswith("ENV_")}
@@ -260,11 +220,7 @@ class Controller:
                 # 节点管理创建配置
                 if is_child:
                     # 子配置环境变量加上config_id作后缀，确保环境变量名为大写
-                    child_env_config = self.build_child_env_config(
-                        env_config,
-                        config_id,
-                        {**config_info, "operating_system": node_os_map.get(config_info["node_id"], "linux")},
-                    )
+                    child_env_config = self.build_child_env_config(env_config, config_id, config_info)
                     node_child_config = dict(
                         id=config_id,
                         collect_type=config_info["collect_type"],
